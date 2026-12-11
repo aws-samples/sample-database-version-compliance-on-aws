@@ -1,0 +1,79 @@
+{
+  "app": "npx ts-node --prefer-ts-exts src/app.ts",
+  "watch": {
+    "include": ["**"],
+    "exclude": [
+      "README.md",
+      "cdk*.json",
+      "**/*.d.ts",
+      "**/*.js",
+      "tsconfig.json",
+      "package*.json",
+      "node_modules",
+      "test"
+    ]
+  },
+  "context": {
+    "appName": "rds-version-monitor",
+    "envName": "dev",
+
+    "//monitoringAccountId": "REQUIRED — the central monitoring (hub) AWS account ID where all resources deploy.",
+    "monitoringAccountId": "111111111111",
+
+    "region": "us-east-1",
+
+    "//scheduleExpression": "EventBridge schedule for the monitoring cycle (rate() or cron()).",
+    "scheduleExpression": "rate(1 day)",
+
+    "//crossAccountRoleName": "Name of the read-only role deployed in each target account (see cross-account/cross-account-role.yaml).",
+    "crossAccountRoleName": "RDSVersionMonitoringRole",
+
+    "//externalId": "Optional STS ExternalId shared with the cross-account role trust policy. Use \"\" (empty) to disable. SECURITY: must be a high-entropy generated value, not a guessable string. IMPORTANT: after changing this, redeploy the cross-account role (cross-account-role.yaml) in EVERY target account with the matching ExternalId parameter, or the scanner's AssumeRole calls will fail with AccessDenied until both sides match.",
+    "externalId": "<INSERT YOUR EXTERNAL ID HERE>",
+
+    "//targetAccounts": "Single source of truth for monitored accounts. CDK builds the scan list (accounts.json, read by the orchestrator), the scanner role's sts:AssumeRole grants, the alarms and the dashboard from this list. To add or remove an account, edit this list and redeploy (npx cdk deploy '*'). regions omitted = all enabled regions.",
+    "targetAccounts": [
+      { "accountId": "222222222222", "ownerEmails": ["test1@example.com"] },
+      { "accountId": "333333333333", "regions": ["us-east-1", "us-west-2"], "ownerEmails": ["test2@example.com", "test3@example.com"] }
+    ],
+
+    "//Communication_Channel": "Notification channel. Only 'email' is supported (delivered via native SNS email subscriptions).",
+    "Communication_Channel": "email",
+
+    "//thresholds": "Per-alarm count thresholds. An alarm fires for an account when the matching count is >= its threshold (1 = alarm on the first offending database). eolCount -> EOL alarm; outdatedMinorCount -> Outdated Minor Version alarm; outdatedMajorCount -> Outdated Major Version alarm.",
+    "thresholds": {
+      "eolCount": 1,
+      "outdatedMinorCount": 1,
+      "outdatedMajorCount": 1
+    },
+
+    "//minorVersionThreshold": "A DB is 'outdated minor' if it is more than this many newer builds behind within its major track. 0 (the default) flags ANY database not on the latest minor (the dashboard bars then show every impacted database). Removing this key falls back to the default of 0; the default is defined in config.ts, account_scanner/index.py, and versionlib/lifecycle.py (keep them in sync). NOTE: above 0, an instance is NOT counted as outdated minor (metrics, graphs, alarms, emails, widget Status filter) until it is MORE than this many builds behind, even though the table still shows the newer build.",
+    "minorVersionThreshold": 0,
+
+    "//operatorEmails": "Optional list of addresses for the people who run this solution (not account owners). When set, the pipeline-health alarms (ScanFailed, PipelineFailed, ScanOverdue, NotificationsFailed, SetupCheck, CleanupIssue) email them via a KMS-encrypted operator topic. Example: \"operatorEmails\": [\"platform-ops@example.com\"].",
+
+    "//staleScanAlarmHours": "Optional. Hours without a completed scan before the ScanOverdue alarm fires (1-168). Default: the rate() interval + 2 hours (26 for rate(1 day)). Set it if scheduleExpression is a cron().",
+
+    "//mapMaxConcurrency": "Max number of accounts scanned in parallel (1-1000, default 50): the Step Functions Distributed Map runs one child workflow per target account and this caps how many run at once. Each uses one Lambda concurrency slot, shared with everything else in the monitoring account.",
+    "mapMaxConcurrency": 50,
+
+    "//cleanupMaxRemovedPercent": "Optional (0-100, default 20). Each scan deletes the rows and planned upgrades of accounts no longer in targetAccounts. A run that would remove more than 5 accounts AND more than this share of the accounts in DynamoDB (accounts with no databases aren't counted) deletes nothing and raises the CleanupIssue alarm. Raise it for one deploy to remove many accounts on purpose.",
+
+    "//subscriptionMaxRemovedPercent": "Optional (0-100, default 20). A deploy that would unsubscribe more than 5 owner emails AND more than this share of the confirmed subscriptions changes nothing and fails. Raise it for one deploy to remove many owners on purpose.",
+    "//scanToleratedFailurePercent": "Optional (0-100, default 10). Share of per-account child workflows that may fail without failing the whole run. A child only fails when even its failure record couldn't be written; ordinary scan failures are caught and reported per account.",
+
+    "//accountsPerGroup": "How many accounts each dashboard account group holds (1-500, default 100). Groups are consecutive runs of targetAccounts in the order listed here. The per-account bar graphs show one group at a time, chosen from the dashboard's account-group dropdown. Add new accounts at the end of targetAccounts: inserting or removing one in the middle moves later accounts into a different group. Larger groups mean thinner bars.",
+    "accountsPerGroup": 100,
+
+
+    "@aws-cdk/core:checkSecretUsage": true,
+    "@aws-cdk/core:target-partitions": ["aws", "aws-cn", "aws-us-gov"],
+    "@aws-cdk/aws-iam:minimizePolicies": true,
+    "@aws-cdk/core:enablePartitionLiterals": true,
+    "@aws-cdk/aws-iam:standardizedServicePrincipals": true,
+    "@aws-cdk/customresources:installLatestAwsSdkDefault": false,
+
+    "//@aws-cdk/core:defaultCrossStackReferences": "Controls cross-stack reference strength. 'weak' reads the producer stack's outputs with Fn::GetStackOutput instead of hard CloudFormation Exports, so a producer stack (e.g. DataStack's versionlib layer) can change a referenced value without being blocked by 'cannot update export in use'. 'both' publishes hard exports AND weak refs for safe migration; set to 'weak' after everything is deployed. Valid: strong | weak | both.",
+    "@aws-cdk/core:defaultCrossStackReferences": "both"
+  }
+}

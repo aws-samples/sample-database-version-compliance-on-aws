@@ -1,0 +1,24 @@
+# OS / editor
+.DS_Store
+
+# Node / CDK (TypeScript build + deps + synth output)
+node_modules/
+cdk.out/
+coverage/
+*.log
+lib/
+*.d.ts
+# compiled JS from TypeScript (keep jest config)
+**/*.js
+!**/jest.config.js
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.hypothesis/
+
+# Local CDK context/state
+.cdk.staging/
+cdk.context.json

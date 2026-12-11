@@ -1,0 +1,13 @@
+*.js
+!jest.config.js
+*.d.ts
+node_modules
+lib
+cdk.out
+coverage
+*.log
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.DS_Store

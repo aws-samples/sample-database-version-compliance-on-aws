@@ -1,0 +1,124 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Read-only cross-account IAM role for the Multi-Account Database Version
+  Monitor on AWS. Deploy this in each database account so the central
+  monitoring account's scanner can assume it and enumerate Amazon RDS and
+  Amazon Aurora versions.
+  Self-service (Console/CLI) and CloudFormation StackSet compatible.
+
+Parameters:
+  MonitoringAccountId:
+    Type: String
+    Description: The 12-digit AWS account ID of the central monitoring account.
+    AllowedPattern: '^[0-9]{12}$'
+    ConstraintDescription: Must be a 12-digit AWS account ID.
+  RoleName:
+    Type: String
+    Description: Name of the role to create. Must match crossAccountRoleName in the monitoring account's cdk.json.
+    Default: RDSVersionMonitoringRole
+    AllowedPattern: '^[\w+=,.@-]{1,64}$'
+    ConstraintDescription: Must be a plain IAM role name (letters, digits and +=,.@_- only, up to 64 characters).
+  ScannerRoleName:
+    Type: String
+    # No default on purpose: the value names the one deployment this account
+    # trusts, so the account owner must enter it (get it from the monitoring
+    # team). A default would silently trust whichever deployment it names.
+    Description: >
+      Required. Name of the scanner role in the monitoring account,
+      <appName>-<envName>-scanner from its cdk.json (get it from the monitoring
+      team). Only that role can assume this one.
+    MaxLength: 64
+    AllowedPattern: '^[A-Za-z][A-Za-z0-9-]*-scanner$'
+    ConstraintDescription: >
+      Required. Must be the monitoring account's scanner role name,
+      <appName>-<envName>-scanner (letters, digits and hyphens, up to 64
+      characters).
+  ExternalId:
+    Type: String
+    Description: Optional STS ExternalId. Leave blank to omit the condition. Must match the monitoring account's configured externalId.
+    Default: ''
+    AllowedPattern: '^([\w+=,.@:/-]{2,1224})?$'
+    ConstraintDescription: Must be blank, or 2 to 1224 characters of letters, digits and +=,.@:/- (STS rejects anything else).
+
+Conditions:
+  HasExternalId: !Not [!Equals [!Ref ExternalId, '']]
+
+Resources:
+  RDSVersionMonitoringRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W28
+            reason: >-
+              The monitoring account's scanner assumes this role by name
+              (crossAccountRoleName in cdk.json), so it needs a fixed, known
+              name. The name is a parameter, so account owners can change it
+              to match.
+          - id: W11
+            reason: >-
+              All actions are read-only List actions. rds:DescribeDBEngineVersions,
+              rds:DescribeDBMajorEngineVersions and ec2:DescribeRegions don't
+              support resource-level permissions. rds:DescribeDBInstances and
+              rds:DescribeDBClusters must list every DB instance and cluster in
+              this account, and a role can only describe its own account's
+              resources, so '*' grants the same access as db:* and cluster:*.
+    Properties:
+      RoleName: !Ref RoleName
+      Description: Read-only access for central RDS/Aurora version monitoring.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              # The principal is the monitoring account; the aws:PrincipalArn
+              # condition below narrows it to the scanner role only, so other
+              # roles and users in that account can't assume this role even
+              # if they have a broad sts:AssumeRole permission. Matching by
+              # ARN in a condition (not a role principal) keeps the trust
+              # working if the scanner role is ever deleted and recreated.
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${MonitoringAccountId}:root'
+            Action: 'sts:AssumeRole'
+            Condition: !If
+              - HasExternalId
+              - StringEquals:
+                  'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::${MonitoringAccountId}:role/${ScannerRoleName}'
+                  'sts:ExternalId': !Ref ExternalId
+              - StringEquals:
+                  'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::${MonitoringAccountId}:role/${ScannerRoleName}'
+      Policies:
+        - PolicyName: RDSVersionReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # Read-only RDS/Aurora describe actions.
+              # DescribeDBEngineVersions and DescribeDBMajorEngineVersions
+              # don't support resource-level permissions. DescribeDBInstances
+              # and DescribeDBClusters do (db and cluster), but the scanner
+              # lists every instance and cluster in this account, so '*' grants
+              # the same access (documented exception, cfn_nag W11).
+              - Effect: Allow
+                Action:
+                  - 'rds:DescribeDBInstances'
+                  - 'rds:DescribeDBClusters'
+                  - 'rds:DescribeDBEngineVersions'
+                  - 'rds:DescribeDBMajorEngineVersions'
+                  # Resource tags aren't collected, so
+                  # rds:ListTagsForResource isn't needed.
+                Resource: '*'
+              # Enumerate the regions THIS account has enabled (incl. opt-in
+              # regions, which can differ per account) so the scanner covers all
+              # of them. Read-only, no resource-level scoping available.
+              - Effect: Allow
+                Action:
+                  - 'ec2:DescribeRegions'
+                Resource: '*'
+
+Outputs:
+  RoleArn:
+    Description: ARN of the created cross-account monitoring role.
+    Value: !GetAtt RDSVersionMonitoringRole.Arn
+  RoleNameOut:
+    Description: Name of the created role (share with the monitoring team).
+    Value: !Ref RoleName
